@@ -362,20 +362,25 @@ class SchedulezApp(ctk.CTk):
         self.geometry("960x620")
         self.minsize(800, 500)
         self.configure(fg_color=BG)
- 
+
         self.grid_columnconfigure(1, weight=1)
         self.grid_rowconfigure(0, weight=1)
- 
-        Sidebar(self, self.show_frame).grid(row=0, column=0, sticky="nsew")
- 
+
         self.frames = {}
         for Frame in (CalendarFrame, TasksFrame, AddTaskFrame):
             frame = Frame(self)
             self.frames[Frame.__name__] = frame
             frame.grid(row=0, column=1, sticky="nsew")
- 
+
+        Sidebar(self, self.show_frame).grid(row=0, column=0, sticky="nsew")
+
         self.show_frame("CalendarFrame")
- 
+
     def show_frame(self, name):
         self.frames[name].tkraise()
+
+
+if __name__ == "__main__":
+    app = SchedulezApp()
+    app.mainloop()
  
