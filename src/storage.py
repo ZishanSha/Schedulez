@@ -48,41 +48,41 @@ class S_data:
         except KeyError:
             pass
 
-def main():
-    filename = 'storage.json'
-    store = S_data(filename)
+#def main():
+#    filename = 'storage.json'
+#    store = S_data(filename)
 
-    while True:
-        print('1. add task')
-        print('2. get tasks')
-        print('3. delete task')
-        print('9. exit')
-        choice = input('Enter menu choice: ')
+#    while True:
+#        print('1. add task')
+#        print('2. get tasks')
+#        print('3. delete task')
+#        print('9. exit')
+#        choice = input('Enter menu choice: ')
 
-        if choice == '1':
-            year = input("Enter year: ")
-            month = input("Enter month: ")
-            day = input("Enter day: ")
-            time = input("Enter time: ")
-            task_name = input("Enter current task: ")
-            description = input("Enter the description of the task: ")
-            store.add_task(year, month, day, time, task_name, description)
+#        if choice == '1':
+#            year = input("Enter year: ")
+#            month = input("Enter month: ")
+#            day = input("Enter day: ")
+#            time = input("Enter time: ")
+#            task_name = input("Enter current task: ")
+#            description = input("Enter the description of the task: ")
+#            store.add_task(year, month, day, time, task_name, description)
 
-        elif choice == "2":
-            year = input("Enter year: ")
-            month = input("Enter month: ")
-            day = input("Enter day: ")
-            print(store.get_tasks(year, month, day))
+#        elif choice == "2":
+#            year = input("Enter year: ")
+#            month = input("Enter month: ")
+#            day = input("Enter day: ")
+#            print(store.get_tasks(year, month, day))
 
-        elif choice == "3":
-            year = input("Enter year: ")
-            month = input("Enter month: ")
-            day = input("Enter day: ")
-            task_name = input("Enter current task: ")
-            store.delete_task(year, month, day, task_name)
+#        elif choice == "3":
+#            year = input("Enter year: ")
+#            month = input("Enter month: ")
+#            day = input("Enter day: ")
+#            task_name = input("Enter current task: ")
+#            store.delete_task(year, month, day, task_name)
 
-        elif choice == '9':
-            break
+#        elif choice == '9':
+#            break
 
-if __name__ == "__main__":
-    main()
+#if __name__ == "__main__":
+#    main()
