@@ -53,9 +53,6 @@ def print_tasks(_month):
                else:
                       print(f"Date of Task: {task_month} {task_day}, {day_name}\n")
 
-print_calender(year, month, day)
-print_tasks(month)
-
 def new_task():
      taskname = input("What task would you like to add? \n")
      taskdescription = input("What description would you give your taks? \n")
@@ -70,6 +67,3 @@ def new_task():
 
      list_of_tasks.append([isrepeatable == "Y", taskmonth, taskday, date_obj.strftime("%A"), taskname, taskdescription])
      print_tasks(month)
-
-
-new_task()

@@ -1,6 +1,7 @@
 import customtkinter as ctk
 import calendar
 from datetime import date
+from types import SimpleNamespace
  
 # ── Theme Setup ────────────────────────────────────────────────────────────────
 ctk.set_appearance_mode("dark")
@@ -15,7 +16,13 @@ SURFACE2 = "#1A1F50"
 TEXT     = "#DDE0F5"
 MUTED    = "#6B71A8"
 DANGER   = "#FF5674"
- 
+
+today = date.today()
+saved_date = SimpleNamespace(
+    current_day=today.day,
+    current_month=today.month,
+    current_year=today.year,
+)
  
 # ── Sidebar ────────────────────────────────────────────────────────────────────
 class Sidebar(ctk.CTkFrame):
@@ -78,8 +85,14 @@ class CalendarFrame(ctk.CTkFrame):
         self.grid_columnconfigure(0, weight=1)
  
         today = date.today()
+
         self.current_year  = today.year
         self.current_month = today.month
+        self.current_day   = today.day
+
+        saved_date.current_year  = today.year
+        saved_date.current_month = today.month
+        saved_date.current_day   = today.day
  
         self._build(today)
  
@@ -120,13 +133,18 @@ class CalendarFrame(ctk.CTkFrame):
         self.grid_frame = ctk.CTkFrame(self, fg_color="transparent")
         self.grid_frame.pack(fill="both", expand=True, padx=32, pady=(0, 24))
  
-        self._render_grid(today.year, today.month)
+        self._render_grid(today.year, today.month, today.day)
+
+        self.task_list_frame = ctk.CTkScrollableFrame(
+            self, fg_color=SURFACE, height=110, corner_radius=10
+        )
+        self.task_list_frame.pack(fill="x", padx=32, pady=(0, 20))
+        self._display_task()
  
-    def _render_grid(self, year, month):
+    def _render_grid(self, year, month, day):
         for widget in self.grid_frame.winfo_children():
             widget.destroy()
  
-        today = date.today()
         weeks = calendar.monthcalendar(year, month)
  
         for week in weeks:
@@ -134,35 +152,37 @@ class CalendarFrame(ctk.CTkFrame):
             row.pack(fill="x", pady=3)
  
             for day_num in week:
-                is_today = (
-                    day_num != 0 and
-                    year == today.year and
-                    month == today.month and
-                    day_num == today.day
-                )
- 
-                cell = ctk.CTkFrame(
+                if day_num == 0:
+                    cell = ctk.CTkFrame(
+                        row, width=64, height=58,
+                        fg_color="transparent", corner_radius=10
+                    )
+                    cell.pack(side="left", expand=True, padx=3)
+                    cell.pack_propagate(False)
+                    continue
+
+                is_selected = day_num == day 
+                ctk.CTkButton(
                     row,
+                    text=str(day_num),
                     width=64, height=58,
-                    fg_color=ACCENT if is_today else SURFACE,
-                    corner_radius=10
-                )
-                cell.pack(side="left", expand=True, padx=3)
-                cell.pack_propagate(False)
- 
-                if day_num != 0:
-                    ctk.CTkLabel(
-                        cell,
-                        text=str(day_num),
-                        font=ctk.CTkFont(size=14, weight="bold" if is_today else "normal"),
-                        text_color=BG if is_today else TEXT
-                    ).place(relx=0.5, rely=0.38, anchor="center")
+                    fg_color=ACCENT if is_selected else SURFACE,
+                    hover_color=SURFACE2,
+                    text_color=BG if is_selected else TEXT,
+                    font=ctk.CTkFont(
+                        size=14,
+                        weight="bold" if is_selected else "normal"
+                    ),
+                    corner_radius=10,
+                    command=lambda selected_day=day_num: self._update_day(selected_day)
+                ).pack(side="left", expand=True, padx=3)
  
     def prev_month(self):
         self.current_month -= 1
         if self.current_month < 1:
             self.current_month = 12
             self.current_year -= 1
+        self.current_day = -1
         self._update_month()
  
     def next_month(self):
@@ -170,13 +190,72 @@ class CalendarFrame(ctk.CTkFrame):
         if self.current_month > 12:
             self.current_month = 1
             self.current_year += 1
+        self.current_day = -1
         self._update_month()
  
     def _update_month(self):
         label = calendar.month_name[self.current_month] + " " + str(self.current_year)
         self.month_label.configure(text=label)
-        self._render_grid(self.current_year, self.current_month)
- 
+        selected_day = (
+            saved_date.current_day
+            if (self.current_year, self.current_month)
+            == (saved_date.current_year, saved_date.current_month)
+            else -1
+        )
+        self._render_grid(self.current_year, self.current_month, selected_day)
+        self.current_day = selected_day
+        self._display_task()
+
+    def _update_day(self, day_num):
+        self.current_day = day_num
+        saved_date.current_year = self.current_year
+        saved_date.current_month = self.current_month
+        saved_date.current_day = day_num
+        self._render_grid(self.current_year, self.current_month, self.current_day)
+        self._display_task()
+
+    def _display_task(self):
+        for widget in self.task_list_frame.winfo_children():
+            widget.destroy()
+
+        if self.current_day < 1:
+            title = "Select a day to see its tasks."
+            matching_tasks = []
+        else:
+            selected_date = date(
+                self.current_year, self.current_month, self.current_day
+            )
+            title = f"Tasks for {selected_date.strftime('%B %d, %Y')}"
+            matching_tasks = []
+
+        ctk.CTkLabel(
+            self.task_list_frame,
+            text=title,
+            font=ctk.CTkFont(size=13, weight="bold"),
+            text_color=TEXT,
+            anchor="w",
+        ).pack(fill="x", padx=12, pady=(8, 4))
+
+        if self.current_day > 0 and not matching_tasks:
+            ctk.CTkLabel(
+                self.task_list_frame,
+                text="Task data is not connected yet.",
+                font=ctk.CTkFont(size=12),
+                text_color=MUTED,
+                anchor="w",
+            ).pack(fill="x", padx=12, pady=(0, 8))
+            return
+
+        for task in matching_tasks:
+            repeats, task_month, task_day, day_name, task_name, description = task
+            due = f"Repeats weekly · {day_name}" if repeats else f"{task_month} {task_day}"
+            ctk.CTkLabel(
+                self.task_list_frame,
+                text=f"{task_name} — {description} ({due})",
+                font=ctk.CTkFont(size=12),
+                text_color=ACCENT,
+                anchor="w",
+            ).pack(fill="x", padx=12, pady=(0, 6))
  
 # ── Tasks Frame ────────────────────────────────────────────────────────────────
 class TasksFrame(ctk.CTkFrame):
@@ -346,7 +425,7 @@ class AddTaskFrame(ctk.CTkFrame):
  
         # TODO: wire this into storage.save_task() once Adrian's storage is ready
         print(f"[New Task] {name} | {desc} | {month} {day} | repeats={repeats}")
- 
+        
         self.name_entry.delete(0, "end")
         self.desc_entry.delete(0, "end")
         self.day_entry.delete(0, "end")
