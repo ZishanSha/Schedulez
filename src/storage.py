@@ -1,5 +1,6 @@
 import json
 
+
 class S_data:
     def __init__(self, filename):
         self.filename = filename
@@ -15,74 +16,57 @@ class S_data:
         with open(self.filename, 'w') as file:
             json.dump(self.data, file, indent=2)
 
-    def add_task(self, year, month, day, time, task_name, description):
-        date = f"{year}-{month}-{day}"
+    def add_task(self, year, month, day, time, task_name, description, priority="Medium"):
+        date_key = f"{year}-{month}-{day}"
 
-        if date not in self.data:
-            self.data[date] = []
+        if date_key not in self.data:
+            self.data[date_key] = []
 
-        self.data[date].append({
+        self.data[date_key].append({
             'time': time,
             'task name': task_name,
-            'description': description
+            'description': description,
+            'priority': priority,
+            'completed': False,
         })
         self.save_data()
 
     def get_tasks(self, year, month, day):
-        date = f"{year}-{month}-{day}"
-        return self.data.get(date, [])
+        date_key = f"{year}-{month}-{day}"
+        return self.data.get(date_key, [])
+
+    def toggle_complete(self, year, month, day, task_name):
+        date_key = f"{year}-{month}-{day}"
+        if date_key not in self.data:
+            return
+        for task in self.data[date_key]:
+            if task.get('task name') == task_name:
+                task['completed'] = not task.get('completed', False)
+                break
+        self.save_data()
+
+    def update_task(self, year, month, day, old_name, new_fields):
+        """Replace all fields of a task identified by date + old name."""
+        date_key = f"{year}-{month}-{day}"
+        if date_key not in self.data:
+            return
+        for task in self.data[date_key]:
+            if task.get('task name') == old_name:
+                task.update(new_fields)
+                break
+        self.save_data()
 
     def delete_task(self, year, month, day, task_name):
-        date = f"{year}-{month}-{day}"
-        existing_data = self.data[date]
+        date_key = f"{year}-{month}-{day}"
+        if date_key not in self.data:
+            return
 
-        try:
-            for task in existing_data:
-                if task['task name'] == task_name:
-                    existing_data.remove(task)
+        self.data[date_key] = [
+            t for t in self.data[date_key]
+            if t.get('task name') != task_name
+        ]
 
-                    if existing_data == []:
-                        del self.data[date]
+        if not self.data[date_key]:
+            del self.data[date_key]
 
-                    self.save_data()
-        except KeyError:
-            pass
-
-#def main():
-#    filename = 'storage.json'
-#    store = S_data(filename)
-
-#    while True:
-#        print('1. add task')
-#        print('2. get tasks')
-#        print('3. delete task')
-#        print('9. exit')
-#        choice = input('Enter menu choice: ')
-
-#        if choice == '1':
-#            year = input("Enter year: ")
-#            month = input("Enter month: ")
-#            day = input("Enter day: ")
-#            time = input("Enter time: ")
-#            task_name = input("Enter current task: ")
-#            description = input("Enter the description of the task: ")
-#            store.add_task(year, month, day, time, task_name, description)
-
-#        elif choice == "2":
-#            year = input("Enter year: ")
-#            month = input("Enter month: ")
-#            day = input("Enter day: ")
-#            print(store.get_tasks(year, month, day))
-
-#        elif choice == "3":
-#            year = input("Enter year: ")
-#            month = input("Enter month: ")
-#            day = input("Enter day: ")
-#            task_name = input("Enter current task: ")
-#            store.delete_task(year, month, day, task_name)
-
-#        elif choice == '9':
-#            break
-
-#if __name__ == "__main__":
-#    main()
+        self.save_data()
