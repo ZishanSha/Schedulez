@@ -1,5 +1,7 @@
 import customtkinter as ctk
 import calendar
+import tkinter.messagebox as mb
+import tkinter.simpledialog as sd
 from datetime import date
 import os
 
@@ -7,6 +9,14 @@ try:
     from .storage import S_data
 except ImportError:
     from storage import S_data
+
+# Try to import email reminders; degrade gracefully if unavailable.
+try:
+    from .notifications import send_reminder as _send_reminder
+    HAS_NOTIFICATIONS = True
+except ImportError:
+    HAS_NOTIFICATIONS = False
+
 
 # ── Theme ──────────────────────────────────────────────────────────────────────
 ctk.set_appearance_mode("dark")
@@ -214,7 +224,7 @@ class CalendarFrame(ctk.CTkFrame):
         self._display_tasks()
 
     def refresh(self):
-        """Re-render grid dots and task panel (call after any storage change)."""
+        """Re-render grid dots and task panel after any storage change."""
         self._render_grid(self.current_year, self.current_month, self.current_day)
         self._display_tasks()
 
@@ -254,12 +264,13 @@ class CalendarFrame(ctk.CTkFrame):
             return
 
         for task in tasks:
-            task_name  = task.get("task name", "")
-            time_str   = task.get("time", "")
-            desc       = task.get("description", "")
-            completed  = task.get("completed", False)
-            priority   = task.get("priority", "Medium")
-            p_color    = PRIORITY_COLOR.get(priority, ACCENT)
+            task_name = task.get("task name", "")
+            time_str  = task.get("time", "")
+            desc      = task.get("description", "")
+            completed = task.get("completed", False)
+            priority  = task.get("priority", "Medium")
+            recurring = task.get("recurring", False)
+            p_color   = PRIORITY_COLOR.get(priority, ACCENT)
 
             row = ctk.CTkFrame(self.task_panel, fg_color="transparent")
             row.pack(fill="x", padx=8, pady=2)
@@ -287,6 +298,8 @@ class CalendarFrame(ctk.CTkFrame):
                 line += f"  ·  {time_str}"
             if desc:
                 line += f"  —  {desc}"
+            if recurring:
+                line += "  🔄"
             ctk.CTkLabel(
                 row, text=line,
                 font=ctk.CTkFont(size=12),
@@ -306,7 +319,9 @@ class TasksFrame(ctk.CTkFrame):
         self.storage   = storage
         self.on_change = on_change
         self.on_edit   = on_edit
+        self._all_tasks = []  # cache for search filtering
 
+        # ── header ────────────────────────────────────────────────────────────
         header_row = ctk.CTkFrame(self, fg_color="transparent")
         header_row.pack(fill="x", padx=32, pady=(32, 0))
 
@@ -323,42 +338,83 @@ class TasksFrame(ctk.CTkFrame):
         )
         self.count_label.pack(side="left", padx=(12, 0))
 
+        # ── search bar ────────────────────────────────────────────────────────
+        search_row = ctk.CTkFrame(self, fg_color="transparent")
+        search_row.pack(fill="x", padx=32, pady=(12, 0))
+
+        self.search_var = ctk.StringVar()
+        self.search_var.trace_add("write", lambda *_: self._apply_filter())
+        ctk.CTkEntry(
+            search_row,
+            textvariable=self.search_var,
+            placeholder_text="🔍  Search tasks by name, description, or priority…",
+            height=38,
+            border_color=SURFACE2,
+            fg_color=SURFACE,
+        ).pack(fill="x")
+
+        # ── scrollable task list ──────────────────────────────────────────────
         self.scroll = ctk.CTkScrollableFrame(self, fg_color="transparent")
-        self.scroll.pack(fill="both", expand=True, padx=24, pady=(16, 16))
+        self.scroll.pack(fill="both", expand=True, padx=24, pady=(12, 16))
 
         self._show_empty()
 
-    def _show_empty(self):
+    def _show_empty(self, message="No tasks yet — add one from the sidebar!"):
+        for w in self.scroll.winfo_children():
+            w.destroy()
         ctk.CTkLabel(
             self.scroll,
-            text="No tasks yet — add one from the sidebar!",
+            text=message,
             font=ctk.CTkFont(size=14),
             text_color=MUTED
         ).pack(pady=60)
 
     def load_all(self):
-        for w in self.scroll.winfo_children():
-            w.destroy()
-
-        all_tasks = []
+        """Reload every task from storage and re-render."""
+        self._all_tasks = []
         for date_key, task_list in sorted(self.storage.data.items()):
+            if date_key == "_weekly":
+                continue
             try:
                 year, month, day = (int(x) for x in date_key.split("-"))
                 for task in task_list:
-                    all_tasks.append((year, month, day, task))
+                    self._all_tasks.append((year, month, day, task))
             except (ValueError, AttributeError):
                 continue
 
-        count = len(all_tasks)
+        count = len(self._all_tasks)
         self.count_label.configure(
             text=f"({count} task{'s' if count != 1 else ''})"
         )
+        self._apply_filter()
 
-        if not all_tasks:
+    def _apply_filter(self):
+        """Re-render cards using the current search text."""
+        query = self.search_var.get().strip().lower()
+        for w in self.scroll.winfo_children():
+            w.destroy()
+
+        if not self._all_tasks:
             self._show_empty()
             return
 
-        for year, month, day, task in all_tasks:
+        matches = []
+        for year, month, day, task in self._all_tasks:
+            if query:
+                haystack = " ".join([
+                    task.get("task name", ""),
+                    task.get("description", ""),
+                    task.get("priority", ""),
+                ]).lower()
+                if query not in haystack:
+                    continue
+            matches.append((year, month, day, task))
+
+        if not matches:
+            self._show_empty("No tasks match your search.")
+            return
+
+        for year, month, day, task in matches:
             self._task_card(year, month, day, task)
 
     def _task_card(self, year, month, day, task):
@@ -367,11 +423,12 @@ class TasksFrame(ctk.CTkFrame):
         time_str   = task.get("time", "")
         completed  = task.get("completed", False)
         priority   = task.get("priority", "Medium")
+        recurring  = task.get("recurring", False)
         bar_color  = PRIORITY_COLOR.get(priority, ACCENT)
 
         try:
-            d        = date(year, month, day)
-            due_str  = d.strftime("%B %d, %Y")
+            d       = date(year, month, day)
+            due_str = d.strftime("%B %d, %Y")
             if time_str:
                 due_str += f"  ·  {time_str}"
         except ValueError:
@@ -401,8 +458,9 @@ class TasksFrame(ctk.CTkFrame):
         info.pack(side="left", fill="both", expand=True, padx=14, pady=14)
 
         name_color = MUTED if completed else TEXT
+        name_text  = task_name + ("  🔄" if recurring else "")
         ctk.CTkLabel(
-            info, text=task_name,
+            info, text=name_text,
             font=ctk.CTkFont(size=15, weight="bold"),
             text_color=name_color, anchor="w"
         ).pack(fill="x")
@@ -425,6 +483,17 @@ class TasksFrame(ctk.CTkFrame):
         btn_frame = ctk.CTkFrame(card, fg_color="transparent")
         btn_frame.pack(side="right", padx=(0, 8))
 
+        # Email reminder button
+        ctk.CTkButton(
+            btn_frame,
+            text="📧", width=32, height=32,
+            fg_color="transparent", hover_color=SURFACE2,
+            text_color=MUTED, font=ctk.CTkFont(size=14),
+            corner_radius=8,
+            command=lambda n=task_name, ds=due_str: self._send_email(n, ds)
+        ).pack(side="left", padx=2)
+
+        # Edit button
         ctk.CTkButton(
             btn_frame,
             text="✎", width=32, height=32,
@@ -434,13 +503,14 @@ class TasksFrame(ctk.CTkFrame):
             command=lambda y=year, m=month, d=day, t=task: self.on_edit(y, m, d, t)
         ).pack(side="left", padx=2)
 
+        # Delete button
         ctk.CTkButton(
             btn_frame,
             text="✕", width=32, height=32,
             fg_color="transparent", hover_color=DANGER,
             text_color=MUTED, font=ctk.CTkFont(size=13, weight="bold"),
             corner_radius=8,
-            command=lambda y=year, m=month, d=day, n=task_name: self._delete(y, m, d, n)
+            command=lambda y=year, m=month, d=day, n=task_name: self._confirm_delete(y, m, d, n)
         ).pack(side="left", padx=2)
 
     def _toggle_done(self, year, month, day, task_name):
@@ -448,19 +518,49 @@ class TasksFrame(ctk.CTkFrame):
         self.load_all()
         self.on_change()
 
-    def _delete(self, year, month, day, task_name):
+    def _confirm_delete(self, year, month, day, task_name):
+        """Ask before deleting — prevents accidental removals."""
+        if not mb.askyesno(
+            "Delete Task",
+            f'Delete "{task_name}"?\nThis cannot be undone.',
+            icon="warning"
+        ):
+            return
         self.storage.delete_task(year, month, day, task_name)
         self.load_all()
         self.on_change()
 
+    def _send_email(self, task_name: str, due_str: str):
+        """Prompt for an email address and send a reminder."""
+        email = sd.askstring(
+            "Send Reminder",
+            f"Send reminder for \"{task_name}\" to:",
+            parent=self
+        )
+        if not email or not email.strip():
+            return
+
+        if HAS_NOTIFICATIONS:
+            ok = _send_reminder(email.strip(), task_name, due_str)
+            if ok:
+                mb.showinfo("Email Reminder", f"Reminder sent to {email.strip()}!")
+            else:
+                mb.showerror("Email Reminder",
+                             "Failed to send. Check your internet connection.")
+        else:
+            mb.showinfo("Email Reminder",
+                        "Notifications module unavailable.\n"
+                        "Make sure smtplib/notifications.py is accessible.")
+
 
 # ── Add Task Frame ─────────────────────────────────────────────────────────────
 class AddTaskFrame(ctk.CTkFrame):
-    def __init__(self, parent, storage, on_change=None):
+    def __init__(self, parent, storage, on_change=None, on_save_edit=None):
         super().__init__(parent, fg_color=BG, corner_radius=0)
-        self.storage   = storage
-        self.on_change = on_change
-        self._editing  = None  # (year, month_num, day, old_task_name) when editing
+        self.storage      = storage
+        self.on_change    = on_change
+        self.on_save_edit = on_save_edit   # called after saving an edit → nav to My Tasks
+        self._editing     = None           # (year, month_num, day, old_task_name) in edit mode
 
         self.page_title = ctk.CTkLabel(
             self, text="Add a Task",
@@ -490,6 +590,7 @@ class AddTaskFrame(ctk.CTkFrame):
         )
         self.desc_entry.pack(fill="x", padx=20, pady=(0, 4))
 
+        # ── Date row: Month | Day | Year | Time ───────────────────────────────
         date_row = ctk.CTkFrame(form, fg_color="transparent")
         date_row.pack(fill="x", padx=20, pady=(0, 4))
 
@@ -503,21 +604,31 @@ class AddTaskFrame(ctk.CTkFrame):
         ).pack(fill="x")
 
         day_col = ctk.CTkFrame(date_row, fg_color="transparent")
-        day_col.pack(side="left", fill="x", expand=True, padx=(6, 6))
+        day_col.pack(side="left", fill="x", expand=True, padx=(0, 6))
         self._label(day_col, "Day")
         self.day_entry = ctk.CTkEntry(
             day_col, placeholder_text="e.g. 15", height=42
         )
         self.day_entry.pack(fill="x")
 
+        year_col = ctk.CTkFrame(date_row, fg_color="transparent")
+        year_col.pack(side="left", fill="x", expand=True, padx=(0, 6))
+        self._label(year_col, "Year")
+        self.year_entry = ctk.CTkEntry(
+            year_col, placeholder_text=str(date.today().year), height=42
+        )
+        self.year_entry.pack(fill="x")
+        self.year_entry.insert(0, str(date.today().year))
+
         time_col = ctk.CTkFrame(date_row, fg_color="transparent")
-        time_col.pack(side="left", fill="x", expand=True, padx=(6, 0))
+        time_col.pack(side="left", fill="x", expand=True, padx=(0, 0))
         self._label(time_col, "Time (optional)")
         self.time_entry = ctk.CTkEntry(
             time_col, placeholder_text="e.g. 11:59 PM", height=42
         )
         self.time_entry.pack(fill="x")
 
+        # ── Priority ──────────────────────────────────────────────────────────
         self._label(form, "Priority")
         self.priority_var = ctk.StringVar(value="Medium")
         ctk.CTkOptionMenu(
@@ -527,8 +638,26 @@ class AddTaskFrame(ctk.CTkFrame):
             height=42,
             button_color=SURFACE2,
             fg_color=SURFACE2,
-        ).pack(fill="x", padx=20, pady=(0, 20))
+        ).pack(fill="x", padx=20, pady=(0, 8))
 
+        # ── Repeat weekly toggle ──────────────────────────────────────────────
+        recurring_row = ctk.CTkFrame(form, fg_color="transparent")
+        recurring_row.pack(fill="x", padx=20, pady=(0, 20))
+
+        self.recurring_switch = ctk.CTkSwitch(
+            recurring_row,
+            text="Repeat weekly  (shows on the same weekday every week)",
+            font=ctk.CTkFont(size=12),
+            text_color=MUTED,
+            button_color=ACCENT,
+            button_hover_color=ACCENT_H,
+            progress_color=SURFACE2,
+            onvalue=True,
+            offvalue=False,
+        )
+        self.recurring_switch.pack(anchor="w")
+
+        # ── Submit button ─────────────────────────────────────────────────────
         self.submit_btn = ctk.CTkButton(
             self, text="Add Task",
             height=46,
@@ -549,6 +678,17 @@ class AddTaskFrame(ctk.CTkFrame):
             text_color=MUTED
         ).pack(anchor="w", pady=(16, 5))
 
+    def _clear_form(self):
+        self.name_entry.delete(0, "end")
+        self.desc_entry.delete(0, "end")
+        self.day_entry.delete(0, "end")
+        self.year_entry.delete(0, "end")
+        self.year_entry.insert(0, str(date.today().year))
+        self.time_entry.delete(0, "end")
+        self.priority_var.set("Medium")
+        self.month_var.set(calendar.month_name[date.today().month])
+        self.recurring_switch.deselect()
+
     def load_for_edit(self, year, month_num, day, task):
         """Pre-fill the form to edit an existing task."""
         self._editing = (year, month_num, day, task.get("task name", ""))
@@ -564,10 +704,18 @@ class AddTaskFrame(ctk.CTkFrame):
         self.day_entry.delete(0, "end")
         self.day_entry.insert(0, str(day))
 
+        self.year_entry.delete(0, "end")
+        self.year_entry.insert(0, str(year))
+
         self.time_entry.delete(0, "end")
         self.time_entry.insert(0, task.get("time", ""))
 
         self.priority_var.set(task.get("priority", "Medium"))
+
+        if task.get("recurring", False):
+            self.recurring_switch.select()
+        else:
+            self.recurring_switch.deselect()
 
         self.page_title.configure(text="Edit Task")
         self.submit_btn.configure(text="Save Changes")
@@ -577,74 +725,79 @@ class AddTaskFrame(ctk.CTkFrame):
         """Clear any edit state and reset form for adding a new task."""
         if self._editing:
             self._editing = None
-            self.name_entry.delete(0, "end")
-            self.desc_entry.delete(0, "end")
-            self.day_entry.delete(0, "end")
-            self.time_entry.delete(0, "end")
-            self.priority_var.set("Medium")
+            self._clear_form()
             self.page_title.configure(text="Add a Task")
             self.submit_btn.configure(text="Add Task")
             self.status.configure(text="")
 
     def submit(self):
-        name     = self.name_entry.get().strip()
-        desc     = self.desc_entry.get().strip()
-        month    = self.month_var.get()
-        day_str  = self.day_entry.get().strip()
-        time_str = self.time_entry.get().strip()
-        priority = self.priority_var.get()
+        name      = self.name_entry.get().strip()
+        desc      = self.desc_entry.get().strip()
+        month     = self.month_var.get()
+        day_str   = self.day_entry.get().strip()
+        year_str  = self.year_entry.get().strip()
+        time_str  = self.time_entry.get().strip()
+        priority  = self.priority_var.get()
+        recurring = bool(self.recurring_switch.get())
 
+        # ── Validation ────────────────────────────────────────────────────────
         if not name:
             self.status.configure(text="Task name is required.", text_color=DANGER)
             return
         if not day_str.isdigit():
             self.status.configure(text="Day must be a number.", text_color=DANGER)
             return
+        if not year_str.isdigit():
+            self.status.configure(text="Year must be a number.", text_color=DANGER)
+            return
 
         day       = int(day_str)
+        year      = int(year_str)
         month_num = list(calendar.month_name).index(month)
 
         try:
-            date(date.today().year, month_num, day)
+            date(year, month_num, day)
         except ValueError:
             self.status.configure(
-                text=f"{month} doesn't have a day {day}.", text_color=DANGER
+                text=f"{month} {day}, {year} is not a valid date.", text_color=DANGER
             )
             return
 
+        # ── Edit mode ─────────────────────────────────────────────────────────
         if self._editing:
-            # Edit mode: delete old entry, save new one (preserves year + completed state)
             old_year, old_month, old_day, old_name = self._editing
+
             # Carry over completed state from original task
-            old_tasks = self.storage.get_tasks(old_year, old_month, old_day)
             completed = False
-            for t in old_tasks:
+            for t in self.storage.get_tasks(old_year, old_month, old_day):
                 if t.get("task name") == old_name:
                     completed = t.get("completed", False)
                     break
 
             self.storage.delete_task(old_year, old_month, old_day, old_name)
-            self.storage.add_task(old_year, month_num, day, time_str, name, desc, priority)
-
-            # Restore completed state if it was done
+            self.storage.add_task(year, month_num, day, time_str, name, desc,
+                                  priority, recurring)
             if completed:
-                self.storage.toggle_complete(old_year, month_num, day, name)
+                self.storage.toggle_complete(year, month_num, day, name)
 
             self._editing = None
             self.page_title.configure(text="Add a Task")
             self.submit_btn.configure(text="Add Task")
-            self.status.configure(text=f'✓ "{name}" updated!', text_color=ACCENT)
-        else:
-            # Add mode
-            self.storage.add_task(date.today().year, month_num, day, time_str, name, desc, priority)
-            self.status.configure(text=f'✓ "{name}" added!', text_color=ACCENT)
+            self._clear_form()
+            self.status.configure(text="")
 
-        # Clear fields
-        self.name_entry.delete(0, "end")
-        self.desc_entry.delete(0, "end")
-        self.day_entry.delete(0, "end")
-        self.time_entry.delete(0, "end")
-        self.priority_var.set("Medium")
+            if self.on_change:
+                self.on_change()
+            if self.on_save_edit:
+                self.on_save_edit()   # navigate to My Tasks
+            return
+
+        # ── Add mode ──────────────────────────────────────────────────────────
+        self.storage.add_task(year, month_num, day, time_str, name, desc,
+                              priority, recurring)
+        self.status.configure(text=f'✓ "{name}" added!', text_color=ACCENT)
+
+        self._clear_form()
 
         if self.on_change:
             self.on_change()
@@ -680,7 +833,11 @@ class SchedulezApp(ctk.CTk):
         self.frames["TasksFrame"] = tasks_frame
         tasks_frame.grid(row=0, column=1, sticky="nsew")
 
-        add_frame = AddTaskFrame(self, self.storage, on_change=self._on_data_changed)
+        add_frame = AddTaskFrame(
+            self, self.storage,
+            on_change=self._on_data_changed,
+            on_save_edit=self._after_edit_save
+        )
         self.frames["AddTaskFrame"] = add_frame
         add_frame.grid(row=0, column=1, sticky="nsew")
 
@@ -690,8 +847,14 @@ class SchedulezApp(ctk.CTk):
         self.show_frame("CalendarFrame")
 
     def _on_data_changed(self):
-        """Refresh calendar dots and task list after any storage change."""
+        """Refresh calendar dots after any storage change."""
         self.frames["CalendarFrame"].refresh()
+
+    def _after_edit_save(self):
+        """Navigate to My Tasks after an edit is saved."""
+        self.frames["TasksFrame"].load_all()
+        self.sidebar.highlight("TasksFrame")
+        self.frames["TasksFrame"].tkraise()
 
     def _open_edit(self, year, month_num, day, task):
         """Navigate to Add Task with the form pre-filled for editing."""
