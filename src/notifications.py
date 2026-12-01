@@ -11,8 +11,8 @@ import smtplib
 from email.message import EmailMessage
 
 # ── Sender credentials (Gmail App Password) ───────────────────────────────────
-_SENDER   = "totallyrea616@gmail.com"
-_PASSWORD = "wvvckenltserjxbc"
+_SENDER   = "schedulezapp@gmail.com"
+_PASSWORD = "krayxqpvnevlfytz"
 
 
 def send_reminder(to_email: str, task_name: str, due_str: str = "") -> bool:
